@@ -1,0 +1,7 @@
+{
+  "name": "EventPoa AI Invitations",
+  "description": "Create stunning, personalized event invitation cards with AI-generated backgrounds and integrated QR codes for all your guests.",
+  "requestFramePermissions": [
+    "camera"
+  ]
+}
