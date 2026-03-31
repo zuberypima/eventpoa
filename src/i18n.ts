@@ -102,15 +102,17 @@ i18n
             "step4": {
               "title": "Guest {{list}}",
               "list_italic": "List",
-              "subtitle": "Add the people who will receive this beautiful invitation.",
+              "subtitle": "Add up to 5 guests for free, or unlock unlimited for a small fee.",
               "labels": {
                 "guest_name": "Full Name"
               },
               "buttons": {
                 "add_guest": "Add Another Guest",
                 "back": "Back",
-                "proceed": "Generate All Cards"
-              }
+                "proceed": "Generate All Cards",
+                "unlock": "Unlock Unlimited Downloads"
+              },
+              "unlimited": "Unlimited"
             },
             "step5": {
               "title": "Your {{invitations}}",
@@ -250,15 +252,17 @@ i18n
             "step4": {
               "title": "Orodha ya {{list}} Wageni",
               "list_italic": "Wageni",
-              "subtitle": "Ongeza watu watakaopokea mwaliko huu mzuri.",
+              "subtitle": "Ongeza hadi wageni 5 bure, au fungua bila kikomo kwa malipo kidogo.",
               "labels": {
                 "guest_name": "Jina Kamili"
               },
               "buttons": {
                 "add_guest": "Ongeza Mgeni Mwingine",
                 "back": "Rudi Nyuma",
-                "proceed": "Tengeneza Kadi Zote"
-              }
+                "proceed": "Tengeneza Kadi Zote",
+                "unlock": "Fungua Mipakia Isiyo na Kikomo"
+              },
+              "unlimited": "Bila Kikomo"
             },
             "step5": {
               "title": "{{invitations}} Zako",

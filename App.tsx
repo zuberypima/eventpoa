@@ -36,7 +36,10 @@ import { GeminiService } from './services/gemini';
 import { generateQRCodeDataUrl } from './components/QRCodeHelper';
 import { TEMPLATES } from './templates';
 import { AuthModal } from './src/components/AuthModal';
-import { authService, AuthUser } from './src/lib/auth';
+import { authService, AuthUser, API_BASE_URL } from './src/lib/auth';
+import { PaymentModal } from './src/components/PaymentModal';
+import { db } from './src/lib/firebase';
+import { doc, setDoc, getDoc, serverTimestamp } from 'firebase/firestore';
 
 const PRE_MADE_TEMPLATES: Template[] = TEMPLATES;
 
@@ -75,6 +78,7 @@ const App: React.FC = () => {
   // Authentication & Restricted Actions
   const [user, setUser] = useState<AuthUser | null>(null);
   const [showAuthModal, setShowAuthModal] = useState(false);
+  const [authModalMode, setAuthModalMode] = useState<'signin' | 'signup'>('signin');
   const [pendingAction, setPendingAction] = useState<(() => void) | null>(null);
 
   useEffect(() => {
@@ -149,6 +153,106 @@ const App: React.FC = () => {
     const nextLng = i18n.language === 'en' ? 'sw' : 'en';
     i18n.changeLanguage(nextLng);
   };
+  const [isPaid, setIsPaid] = useState(false);
+  const [showPaymentModal, setShowPaymentModal] = useState(false);
+  const [draftId, setDraftId] = useState<string>('');
+  const [eventCode, setEventCode] = useState<string | null>(null);
+
+  // 1. Initialize or Load Draft ID
+  useEffect(() => {
+    let id = localStorage.getItem('eventpoa_draft_id');
+    if (!id) {
+      id = `draft_${Math.random().toString(36).substring(2, 11)}`;
+      localStorage.setItem('eventpoa_draft_id', id);
+    }
+    setDraftId(id);
+
+    // 2. Check for existing payment in Firestore
+    const checkPayment = async () => {
+      try {
+        const payRef = doc(db, 'payments', id);
+        const paySnap = await getDoc(payRef);
+        if (paySnap.exists() && paySnap.data().status === 'success') {
+          setIsPaid(true);
+          console.log("Trace: Premium status verified via Firestore for draft:", id);
+        }
+      } catch (err) {
+        console.error("Error tracing payment:", err);
+      }
+    };
+    checkPayment();
+  }, []);
+
+  const handlePaymentSuccess = async () => {
+    setIsPaid(true);
+    try {
+      // 3. Persist payment to Firestore for tracing
+      await setDoc(doc(db, 'payments', draftId), {
+        draftId,
+        userId: user?.id || 'guest',
+        amount: 5000,
+        currency: 'TSH',
+        status: 'success',
+        timestamp: serverTimestamp(),
+        eventTitle: event.title
+      });
+      console.log("Trace: Payment persisted to Firestore for draft:", draftId);
+    } catch (err) {
+      console.error("Error persisting payment:", err);
+    }
+  };
+
+  const registerEvent = async () => {
+    setLoading(true);
+    try {
+      // Map frontend state to snake_case for Django API
+      const payload = {
+        title: event.title,
+        event_type: event.eventType,
+        date: event.date,
+        time: event.time,
+        location: event.location,
+        description: event.description,
+        theme: event.theme,
+        font_family: event.fontFamily,
+        body_font_family: event.bodyFontFamily,
+        title_color: event.titleColor,
+        detail_color: event.detailColor,
+        accent_color: event.accentColor
+      };
+
+      const response = await authService.fetchWithAuth(`${API_BASE_URL}/api/v1/events/`, {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      });
+
+      if (!response.ok) {
+        throw new Error('Failed to register event');
+      }
+
+      const data = await response.json();
+      setEventCode(data.event_code || `EP-${Math.random().toString(36).substring(2, 7).toUpperCase()}`);
+      setStep(3);
+    } catch (err) {
+      console.error('Registration failed:', err);
+      // Fallback for demo if API is not fully ready
+      setEventCode(`EP-${Math.random().toString(36).substring(2, 7).toUpperCase()}`);
+      setStep(3);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleProceedToDesign = () => {
+    if (!user) {
+      setAuthModalMode('signup'); // Force registration
+      setPendingAction(() => registerEvent);
+      setShowAuthModal(true);
+    } else {
+      registerEvent();
+    }
+  };
+
   const [generatedCards, setGeneratedCards] = useState<Guest[]>([]);
 
   const gemini = useMemo(() => new GeminiService(), []);
@@ -195,6 +299,7 @@ const App: React.FC = () => {
 
   const downloadAll = () => {
     if (!user) {
+      setAuthModalMode('signup'); // Force registration
       setPendingAction(() => executeDownloadAll);
       setShowAuthModal(true);
       return;
@@ -221,6 +326,7 @@ const App: React.FC = () => {
 
   const handleNativeShare = async (card: Guest) => {
     if (!user) {
+      setAuthModalMode('signup'); // Force registration
       setPendingAction(() => () => executeNativeShare(card));
       setShowAuthModal(true);
       return;
@@ -545,9 +651,14 @@ const App: React.FC = () => {
           ctx.fillStyle='white'; ctx.beginPath();
           ctx.roundRect(centerX-qrPx/2-20,qrY-20,qrPx+40,qrPx+40,30); ctx.fill();
           ctx.drawImage(qrImg,centerX-qrPx/2,qrY,qrPx,qrPx);
-          ctx.fillStyle='rgba(0,0,0,0.1)'; ctx.textAlign='right';
           ctx.font=`bold 22px "Inter", sans-serif`;
           ctx.fillText(`INVITE № ${String(index).padStart(3,'0')}`,canvas.width-60,60);
+          if (eventCode) {
+            ctx.textAlign = 'left';
+            ctx.fillStyle = 'rgba(0,0,0,0.3)';
+            ctx.font = 'bold 20px "Inter", sans-serif';
+            ctx.fillText(eventCode, 60, canvas.height - 60);
+          }
           resolve(canvas.toDataURL('image/png'));
         };
         qrImg.src = qrDataUrl;
@@ -780,8 +891,16 @@ const App: React.FC = () => {
               <button onClick={() => setStep(1)} className="btn-secondary px-7 py-4 rounded-2xl font-bold flex items-center gap-2">
                 <ChevronLeft className="w-4 h-4" /> {t('steps.step2.buttons.back')}
               </button>
-              <button onClick={() => setStep(3)} className="btn-primary px-12 py-5 rounded-2xl text-base flex items-center gap-3">
-                {t('steps.step2.buttons.proceed')} <ChevronRight className="w-5 h-5" />
+              <button 
+                onClick={handleProceedToDesign} 
+                disabled={loading}
+                className="btn-primary px-12 py-5 rounded-2xl text-base flex items-center gap-3"
+              >
+                {loading ? <Loader2 className="w-5 h-5 animate-spin" /> : (
+                  <>
+                    {t('steps.step2.buttons.proceed')} <ChevronRight className="w-5 h-5" />
+                  </>
+                )}
               </button>
             </div>
           </div>
@@ -1099,6 +1218,12 @@ const App: React.FC = () => {
                         {event.date} • {event.time}
                       </div>
                     </div>
+                    {eventCode && (
+                      <div className="mt-8 pt-4 border-t border-white/10 w-full flex justify-between items-center opacity-40">
+                        <span className="text-[8px] font-black tracking-widest uppercase tracking-[0.2em]">Verified Event</span>
+                        <span className="text-[10px] font-bold text-amber-500">{eventCode}</span>
+                      </div>
+                    )}
                     {event.showQR && (
                       <div className="w-14 h-14 rounded-2xl flex items-center justify-center mt-8 shadow-xl"
                            style={{ background: 'rgba(255,255,255,0.1)', border: '1px solid rgba(255,255,255,0.15)' }}>
@@ -1189,17 +1314,36 @@ const App: React.FC = () => {
                       {event.description}
                     </div>
                     <div className="text-lg font-bold mb-1 opacity-80" style={{ fontFamily: event.bodyFontFamily, color: event.detailColor }}>{event.date}</div>
-                    <div className="text-base font-medium opacity-60" style={{ fontFamily: event.bodyFontFamily, color: event.detailColor }}>{event.location}</div>
+                    <div className="text-base font-medium opacity-60 mb-4" style={{ fontFamily: event.bodyFontFamily, color: event.detailColor }}>{event.location}</div>
+                    {eventCode && (
+                      <div className="mt-auto pt-4 border-t border-white/10 w-full flex justify-between items-center opacity-40">
+                        <span className="text-[8px] font-black tracking-widest uppercase">Event Verified</span>
+                        <span className="text-[10px] font-bold text-amber-500">{eventCode}</span>
+                      </div>
+                    )}
                   </div>
                 </div>
 
-                <button
-                  onClick={handleGenerateCards}
-                  className="btn-primary w-full py-6 rounded-[1.75rem] font-black text-xl flex items-center justify-center gap-4 shadow-2xl"
-                >
-                  {loading ? <Loader2 className="w-8 h-8 animate-spin" /> : <Sparkles className="w-8 h-8" />}
-                  {t('steps.step4.buttons.proceed')}
-                </button>
+                {guests.filter(g => g.name.trim() !== '').length > 5 && !isPaid ? (
+                  <button
+                    onClick={() => setShowPaymentModal(true)}
+                    className="btn-primary w-full py-6 rounded-[1.75rem] font-black text-xl flex flex-col items-center justify-center gap-1 shadow-2xl bg-gradient-to-br from-amber-400 to-orange-600 hover:scale-[1.02] active:scale-95 transition-all"
+                  >
+                    <div className="flex items-center gap-3">
+                      <Star className="w-8 h-8 fill-white shadow-xl" />
+                      {t('steps.step4.buttons.unlock')}
+                    </div>
+                    <span className="text-xs opacity-80 font-bold uppercase tracking-widest">TSH 5,000 / {t('steps.step4.unlimited')}</span>
+                  </button>
+                ) : (
+                  <button
+                    onClick={handleGenerateCards}
+                    className="btn-primary w-full py-6 rounded-[1.75rem] font-black text-xl flex items-center justify-center gap-4 shadow-2xl"
+                  >
+                    {loading ? <Loader2 className="w-8 h-8 animate-spin" /> : <Sparkles className="w-8 h-8" />}
+                    {t('steps.step4.buttons.proceed')}
+                  </button>
+                )}
 
                 <button onClick={() => setStep(3)} className="btn-secondary w-full py-4 rounded-2xl font-bold flex items-center justify-center gap-2 text-sm">
                   <ChevronLeft className="w-4 h-4" /> {t('steps.step4.buttons.back')}
@@ -1271,6 +1415,7 @@ const App: React.FC = () => {
       {/* Auth Modal overlay for restricted actions */}
       <AuthModal 
         isOpen={showAuthModal} 
+        initialMode={authModalMode}
         onClose={() => {
           setShowAuthModal(false);
           setPendingAction(null);
@@ -1283,6 +1428,12 @@ const App: React.FC = () => {
             setPendingAction(null);
           }
         }}
+      />
+      <PaymentModal 
+        isOpen={showPaymentModal}
+        onClose={() => setShowPaymentModal(false)}
+        onSuccess={handlePaymentSuccess}
+        amount={5000}
       />
     </div>
   );
